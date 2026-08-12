@@ -50,6 +50,24 @@ func TestSetAppInstanceAnnotation(t *testing.T) {
 	assert.Equal(t, "my-app", app)
 }
 
+func TestGetAppNameAnnotationIgnoresInstallationIDWhenUnfiltered(t *testing.T) {
+	t.Parallel()
+	yamlBytes, err := os.ReadFile("testdata/svc.yaml")
+	require.NoError(t, err)
+
+	var obj unstructured.Unstructured
+	err = yaml.Unmarshal(yamlBytes, &obj)
+	require.NoError(t, err)
+
+	resourceTracking := NewResourceTracking()
+
+	err = resourceTracking.SetAppInstance(&obj, common.AnnotationKeyAppInstance, "my-app", "", v1alpha1.TrackingMethodAnnotation, "some-installation-id")
+	require.NoError(t, err)
+
+	app := resourceTracking.GetAppName(&obj, common.AnnotationKeyAppInstance, v1alpha1.TrackingMethodAnnotation, "")
+	assert.Equal(t, "my-app", app)
+}
+
 func TestSetAppInstanceAnnotationAndLabel(t *testing.T) {
 	t.Parallel()
 	yamlBytes, err := os.ReadFile("testdata/svc.yaml")
