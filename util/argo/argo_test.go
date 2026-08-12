@@ -1677,6 +1677,31 @@ func Test_GetRefSources(t *testing.T) {
 	})
 }
 
+func Test_GetSyncedRefSourcesWithSingleReferencedSource(t *testing.T) {
+	repoPath, err := filepath.Abs("./../..")
+	require.NoError(t, err)
+
+	repo := &argoappv1.Repository{Repo: "file://" + repoPath}
+	sources := argoappv1.ApplicationSources{
+		{RepoURL: "file://" + repoPath, TargetRevision: "HEAD", Ref: "gitops"},
+	}
+
+	refSources, err := GetRefSources(t.Context(), sources, "", func(_ context.Context, _ string, _ string) (*argoappv1.Repository, error) {
+		return repo, nil
+	}, []string{})
+	require.NoError(t, err)
+
+	syncedRefSources := GetSyncedRefSources(refSources, sources, []string{"resolved-sha"})
+
+	expected := argoappv1.RefTargetRevisionMapping{
+		"$gitops": &argoappv1.RefTarget{
+			Repo:           *repo,
+			TargetRevision: "resolved-sha",
+		},
+	}
+	assert.Equal(t, expected, syncedRefSources)
+}
+
 func TestValidatePermissionsMultipleSources(t *testing.T) {
 	t.Run("Empty Repo URL result in condition", func(t *testing.T) {
 		spec := argoappv1.ApplicationSpec{
