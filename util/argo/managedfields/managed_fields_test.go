@@ -153,6 +153,16 @@ func TestNormalize(t *testing.T) {
 		_, _, err := managedfields.Normalize(liveState, desiredState, []string{}, &pt)
 		require.NoError(t, err)
 	})
+	t.Run("falls back when parseable type is missing", func(t *testing.T) {
+		desiredState := StrToUnstructured(testdata.DesiredDeploymentYaml)
+		liveState := StrToUnstructured(testdata.LiveDeploymentWithManagedReplicaYaml)
+
+		liveResult, desiredResult, err := managedfields.Normalize(liveState, desiredState, []string{"kube-controller-manager"}, nil)
+
+		require.NoError(t, err)
+		require.NotNil(t, liveResult)
+		require.NotNil(t, desiredResult)
+	})
 }
 
 func validateNestedFloat64(t *testing.T, expected float64, obj *unstructured.Unstructured, fields ...string) {
