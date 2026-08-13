@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/mail"
 	"os"
 	"os/exec"
@@ -2126,4 +2128,27 @@ func Test_LsSignatures_Error(t *testing.T) {
 		assert.Nil(t, signatures)
 		assert.Empty(t, legacy)
 	}
+}
+
+func TestFetchWithoutMatchingCredentialsReturnsHelpfulAuthError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	ctx := t.Context()
+	require.NoError(t, runCmd(ctx, tmp, "git", "init", "--initial-branch=master"))
+	require.NoError(t, runCmd(ctx, tmp, "git", "config", "--local", "credential.helper", ""))
+	require.NoError(t, runCmd(ctx, tmp, "git", "remote", "add", "origin", srv.URL))
+
+	client := &nativeGitClient{repoURL: srv.URL, root: tmp, creds: NopCreds{}}
+
+	err := client.fetch(ctx, "", 0)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to authenticate to git repository")
+	assert.Contains(t, err.Error(), "no credentials matched this URL")
+	assert.Contains(t, err.Error(), srv.URL)
+	assert.Contains(t, err.Error(), "terminal prompts disabled")
 }
