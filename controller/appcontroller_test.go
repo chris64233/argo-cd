@@ -2029,6 +2029,15 @@ func TestNeedRefreshAppStatus(t *testing.T) {
 				assert.Equal(t, CompareWithLatest, compareWith)
 			})
 
+			t.Run("zero reconciliation timeouts disable automatic expiry refresh", func(t *testing.T) {
+				app := app.DeepCopy()
+				reconciledAt := metav1.NewTime(time.Now().UTC().Add(-2 * time.Hour))
+				app.Status.ReconciledAt = &reconciledAt
+
+				needRefresh, _, _ := ctrl.needRefreshAppStatus(app, 0, 0)
+				assert.False(t, needRefresh)
+			})
+
 			t.Run("execute hard refresh if app has refresh annotation", func(t *testing.T) {
 				app := app.DeepCopy()
 				needRefresh, _, _ := ctrl.needRefreshAppStatus(app, 1*time.Hour, 2*time.Hour)
