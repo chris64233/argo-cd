@@ -33,6 +33,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -1753,6 +1755,23 @@ func TestListApps(t *testing.T) {
 		"broken-schema-verification":        "Helm",
 	}
 	assert.Equal(t, expectedApps, res.Apps)
+}
+
+func TestListRefsRejectsInvalidRepoURL(t *testing.T) {
+	service, gitClient, _ := newServiceWithOpt(t, func(gitClient *gitmocks.Client, _ *helmmocks.Client, _ *ocimocks.Client, paths *iomocks.TempPaths) {
+		paths.EXPECT().GetPath(mock.Anything).Return(".", nil)
+		gitClient.EXPECT().LsRefs().Return(nil, errors.New("git refs should not be listed for an invalid repo URL"))
+	}, ".")
+
+	_, err := service.ListRefs(t.Context(), &apiclient.ListRefsRequest{
+		Repo: &v1alpha1.Repository{Repo: "https://exa mple.com/repo.git"},
+	})
+
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "repository URL")
+	assert.Contains(t, err.Error(), "is invalid")
+	gitClient.AssertNotCalled(t, "LsRefs")
 }
 
 func TestGetAppDetailsHelm(t *testing.T) {
