@@ -2006,6 +2006,28 @@ apps   Deployment  default    test           Synced  Healthy
 	assert.Equalf(t, expectationSorted, outputSorted, "Incorrect output %q, should be %q (items order doesn't matter)", output, expectation)
 }
 
+func TestWaitOnApplicationStatusTimeoutDoesNotReportCanceledRefresh(t *testing.T) {
+	if os.Getenv("ARGOCD_APP_WAIT_TIMEOUT_CHILD") == "1" {
+		acdClient := &timeoutCanceledRefreshAcdClient{fakeAcdClient: &fakeAcdClient{}}
+		watch := getWatchOpts(watchOpts{sync: true, health: true, operation: true})
+		_, _, err := waitOnApplicationStatus(context.Background(), acdClient, "app-name", 1, watch, nil, "")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(20)
+		}
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestWaitOnApplicationStatusTimeoutDoesNotReportCanceledRefresh$")
+	cmd.Env = append(os.Environ(), "ARGOCD_APP_WAIT_TIMEOUT_CHILD=1")
+	out, err := cmd.CombinedOutput()
+
+	require.Error(t, err)
+	output := string(out)
+	assert.Contains(t, output, `timed out (1s) waiting for app "app-name"`)
+	assert.NotContains(t, output, "context canceled")
+}
+
 // TestCheckAppWaitConditions covers the branches of the pure readiness helper
 // used by `waitOnApplicationStatus`. Related to #12211.
 func TestCheckAppWaitConditions(t *testing.T) {
@@ -2225,6 +2247,52 @@ func (c *readyEventAcdClient) NewApplicationClientOrDie() (io.Closer, applicatio
 
 func (c *readyEventAcdClient) NewSettingsClientOrDie() (io.Closer, settingspkg.SettingsServiceClient) {
 	return &fakeConnection{}, &fakeSettingsServiceClient{}
+}
+
+// timeoutCanceledRefreshAcdClient emits an operation event only after the wait
+// timeout cancels the context. This reproduces a timeout path where the final
+// status printer must not try a refresh with the already-canceled context.
+type timeoutCanceledRefreshAcdClient struct {
+	*fakeAcdClient
+}
+
+func (c *timeoutCanceledRefreshAcdClient) WatchApplicationWithRetry(ctx context.Context, _ string, _ string) chan *v1alpha1.ApplicationWatchEvent {
+	appEventsCh := make(chan *v1alpha1.ApplicationWatchEvent, 1)
+	go func() {
+		<-ctx.Done()
+		appEventsCh <- &v1alpha1.ApplicationWatchEvent{
+			Type: watch.Modified,
+			Application: v1alpha1.Application{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "argocd"},
+				Operation:  &v1alpha1.Operation{Sync: &v1alpha1.SyncOperation{}},
+				Status: v1alpha1.ApplicationStatus{
+					Sync:   v1alpha1.SyncStatus{Status: v1alpha1.SyncStatusCodeOutOfSync},
+					Health: v1alpha1.AppHealthStatus{Status: health.HealthStatusProgressing},
+				},
+			},
+		}
+		close(appEventsCh)
+	}()
+	return appEventsCh
+}
+
+func (c *timeoutCanceledRefreshAcdClient) NewApplicationClientOrDie() (io.Closer, applicationpkg.ApplicationServiceClient) {
+	return &fakeConnection{}, &contextAwareFakeAppServiceClient{}
+}
+
+func (c *timeoutCanceledRefreshAcdClient) NewSettingsClientOrDie() (io.Closer, settingspkg.SettingsServiceClient) {
+	return &fakeConnection{}, &fakeSettingsServiceClient{}
+}
+
+type contextAwareFakeAppServiceClient struct {
+	fakeAppServiceClient
+}
+
+func (c *contextAwareFakeAppServiceClient) Get(ctx context.Context, q *applicationpkg.ApplicationQuery, opts ...grpc.CallOption) (*v1alpha1.Application, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return c.fakeAppServiceClient.Get(ctx, q, opts...)
 }
 
 // deleteAcdClient emits a single Deleted event immediately so the watch loop
